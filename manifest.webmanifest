@@ -1,0 +1,10 @@
+{
+  "name": "昆虫標本ラベルメーカー",
+  "short_name": "標本ラベル",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f3f6f4",
+  "theme_color": "#174f46",
+  "icons": [{"src":"./icon.svg","sizes":"any","type":"image/svg+xml","purpose":"any"}]
+}

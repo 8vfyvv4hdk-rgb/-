@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#174f46">
+<title>昆虫標本ラベルメーカー</title>
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" href="./icon.svg" type="image/svg+xml">
+<style>
+:root{font-family:system-ui,-apple-system,"Hiragino Kaku Gothic ProN",Meiryo,sans-serif;color:#202b29;background:#f3f6f4}
+*{box-sizing:border-box}body{margin:0}.wrap{max-width:850px;margin:auto;padding:20px}
+header{background:#174f46;color:white;padding:22px;border-radius:16px;margin-bottom:16px}
+h1{font-size:22px;margin:0 0 5px}.sub{font-size:13px;opacity:.85}
+.panel,.record{background:white;border:1px solid #dce5e0;border-radius:13px;padding:15px;margin:12px 0}
+.row{display:flex;gap:10px;flex-wrap:wrap}.row>*{flex:1;min-width:180px}
+label{display:block;font-size:12px;font-weight:700;margin:0 0 5px}
+input{width:100%;padding:11px;border:1px solid #cbd8d1;border-radius:8px;font-size:15px;background:white}
+button{border:0;border-radius:9px;padding:11px 14px;background:#e8efeb;color:#174f46;font-weight:700;cursor:pointer}
+button.primary{background:#176b5b;color:white}button.delete{color:#a33;background:#fff0ee}
+button:disabled{opacity:.5;cursor:wait}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.small{font-size:12px;color:#60716a}.status{font-size:12px;color:#60716a;margin-top:8px}
+.label-preview{width:100%;max-width:300px;aspect-ratio:2/1;background:#f5f0df;border:1px solid #c8c0a9;padding:10px;color:#29251e;font:10px/1.3 Arial,sans-serif;display:flex;flex-direction:column;justify-content:center;overflow:hidden}
+.label-preview .jp{border-top:1px solid #c8c0a9;margin-top:3px;padding-top:3px;font-size:9px}
+.previewrow{display:flex;gap:12px;align-items:center;padding:7px 0;border-bottom:1px solid #edf0ed}
+@media print{
+ @page{size:100mm 148mm;margin:0}
+ body{background:white}.wrap,header,.no-print{display:none!important}
+ #printArea{display:block!important}
+ .print-page{width:100mm;height:148mm;padding:11.5mm 9mm;display:grid;grid-template-columns:40mm 40mm;grid-template-rows:repeat(6,20mm);column-gap:2mm;row-gap:1mm;page-break-after:always;break-after:page;overflow:hidden}
+ .print-page:last-child{page-break-after:auto;break-after:auto}
+ .print-label{width:40mm;height:20mm;padding:1.1mm 1.3mm;font:5.2pt/1.12 Arial,sans-serif;color:#171717;display:flex;flex-direction:column;justify-content:center;overflow:hidden;overflow-wrap:anywhere}
+ .print-label .jp{font:5pt Arial,sans-serif;margin-top:.6mm;padding-top:.5mm;border-top:.15mm solid #999}
+}
+#printArea{display:none}
+</style>
+</head>
+<body>
+<main class="wrap">
+<header><h1>昆虫標本ラベルメーカー</h1><div class="sub">採集データから標本ラベルを作成・印刷</div></header>
+<section class="panel">
+ <b>ラベル仕様</b>
+ <p class="small">ハガキ 100 × 148 mm ／ 1枚 40 × 20 mm ／ 1ページ12枚（2列×6段）</p>
+ <p class="small">座標は「(緯度, 経度)」の形式をそのまま貼り付けできます。</p>
+</section>
+<div class="row" style="align-items:center"><h2 style="font-size:18px;flex:1">採集データ</h2><button class="primary" id="add">＋ ラベルを追加</button></div>
+<div id="records"></div>
+<section class="panel">
+ <b>プレビュー</b><div id="preview"></div><p class="small" id="count"></p>
+ <div class="actions no-print"><button class="primary" id="print">印刷・PDF保存</button><button id="install" hidden>ホーム画面に追加</button></div>
+ <p class="small">印刷設定：用紙サイズ「はがき」、倍率「100%」、余白「なし」。PDF保存も印刷画面から選べます。</p>
+ <p class="status" id="appStatus">地名の自動取得にはインターネット接続が必要です。</p>
+</section>
+</main>
+<div id="printArea"></div>
+<script>
+const $=s=>document.querySelector(s);
+let items=[],seq=1,deferredInstall=null;
+const months=['I','II','III','IV','V','VI','VII','VIII','IX','X','XI','XII'];
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function newItem(){return{id:seq++,coords:'',lat:'',lon:'',date:new Date().toISOString().slice(0,10),collector:'',country:'',region:'',city:'',locality:'',jaRegion:'',jaCity:'',jaLocality:'',status:''}}
+function parseCoords(s){
+ const m=s.trim().match(/^\s*[\(\[]?\s*([+-]?\d+(?:\.\d+)?)\s*[,，;]\s*([+-]?\d+(?:\.\d+)?)\s*[\)\]]?\s*$/);
+ if(!m)return null;
+ const lat=Number(m[1]),lon=Number(m[2]);
+ if(!Number.isFinite(lat)||!Number.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180)return null;
+ return {lat:m[1],lon:m[2]};
+}
+function dateText(s){if(!s)return'DATE';let [y,m,d]=s.split('-').map(Number);return `${String(d).padStart(2,'0')}.${months[m-1]}.${y}`}
+function regionText(x,ja){if(!x)return'';if(ja?.endsWith('県')&&!/ken$/i.test(x))return x+'-ken';if(ja?.endsWith('府')&&!/fu$/i.test(x))return x+'-fu';if(ja?.endsWith('都')&&!/to$/i.test(x))return x+'-to';if(ja?.endsWith('道')&&!/do$/i.test(x))return x+'-do';return x}
+function label(r){
+ const place=[r.country?`${r.country}: ${regionText(r.region,r.jaRegion)}`:regionText(r.region,r.jaRegion),r.city,r.locality].filter(Boolean);
+ const coord=r.lat!==''&&r.lon!==''?`${Math.abs(+r.lat).toFixed(4)}°${+r.lat>=0?'N':'S'} ${Math.abs(+r.lon).toFixed(4)}°${+r.lon>=0?'E':'W'}`:'LAT°N LON°E';
+ const en=place.length?`<div>${esc(place.join(', '))}</div>`:'';
+ const jp=[r.jaRegion,r.jaCity,r.jaLocality].filter(Boolean).join('');
+ return `${en}<div>${esc(dateText(r.date))}, ${esc(r.collector||'COLLECTOR')},</div><div>${esc(coord)}</div><div class="jp">${esc(jp||'採集地')}</div>`;
+}
+function render(){
+ $('#records').innerHTML=items.map((r,i)=>`<article class="record" data-id="${r.id}">
+ <div class="row" style="align-items:center"><b>ラベル ${i+1}</b><button class="delete" data-do="remove">削除</button></div>
+ <label>座標（緯度, 経度）</label><input data-k="coords" placeholder="例：(36.5064910, 139.7832920)" value="${esc(r.coords)}">
+ <div class="actions"><button class="primary" data-do="lookup">座標を解析して採集地を取得</button></div>
+ <div class="row"><div><label>緯度</label><input readonly value="${esc(r.lat)}" placeholder="左側の数値"></div><div><label>経度</label><input readonly value="${esc(r.lon)}" placeholder="右側の数値"></div></div>
+ <div class="row"><div><label>採集日</label><input type="date" data-k="date" value="${esc(r.date)}"></div><div><label>採集者（ローマ字）</label><input data-k="collector" placeholder="例：Namae MYOJI" value="${esc(r.collector)}"></div></div>
+ <div class="status">${esc(r.status||'座標を貼り付けて「座標を解析」を押してください。')}</div>
+ ${r.country?`<div class="small">英語：${esc([r.country,r.region,r.city,r.locality].filter(Boolean).join(' / '))}<br>日本語：${esc([r.jaRegion,r.jaCity,r.jaLocality].filter(Boolean).join(''))}</div>`:''}
+ </article>`).join('');
+ $('#preview').innerHTML=items.map((r,i)=>`<div class="previewrow"><div class="label-preview">${label(r)}</div><span class="small">#${i+1}</span></div>`).join('');
+ $('#count').textContent=`登録 ${items.length}枚 ／ 印刷 ${Math.ceil(items.length/12)}ページ`;
+}
+async function lookup(r){
+ const parsed=parseCoords(r.coords);
+ if(!parsed){r.status='座標の形式を確認してください。例：(36.5064910, 139.7832920)';render();return}
+ r.lat=parsed.lat;r.lon=parsed.lon;r.status='地名を取得中…';render();
+ try{
+  const url=`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${encodeURIComponent(r.lat)}&longitude=${encodeURIComponent(r.lon)}&localityLanguage=`;
+  const [en,ja]=await Promise.all([fetch(url+'en').then(x=>{if(!x.ok)throw Error();return x.json()}),fetch(url+'ja').then(x=>{if(!x.ok)throw Error();return x.json()})]);
+  r.country=en.countryName||'';r.region=en.principalSubdivision||'';r.city=en.city||en.locality||'';
+  r.locality=(en.localityInfo?.administrative||[]).map(x=>x.name).filter(x=>x&&x!==r.city&&x!==r.region).slice(-1)[0]||'';
+  r.jaRegion=ja.principalSubdivision||'';r.jaCity=ja.city||ja.locality||'';r.jaLocality=ja.locality&&ja.locality!==r.jaCity?ja.locality:'';
+  r.status='採集地を取得しました。地名の表記を確認してください。';
+ }catch(e){r.status='座標は解析しましたが、地名を取得できませんでした。ネット接続を確認してください。'}
+ render();
+}
+$('#add').onclick=()=>{items.push(newItem());render()};
+$('#records').addEventListener('input',e=>{const card=e.target.closest('[data-id]');if(!card)return;const r=items.find(x=>x.id==card.dataset.id);if(r&&e.target.dataset.k){r[e.target.dataset.k]=e.target.value;if(e.target.dataset.k==='coords'){const p=parseCoords(r.coords);if(p){r.lat=p.lat;r.lon=p.lon}else{r.lat='';r.lon=''}}}});
+$('#records').addEventListener('click',e=>{const b=e.target.closest('[data-do]');if(!b)return;const card=b.closest('[data-id]'),r=items.find(x=>x.id==card.dataset.id);if(b.dataset.do==='remove'){items=items.filter(x=>x!==r);if(!items.length)items.push(newItem());render()}if(b.dataset.do==='lookup')lookup(r)});
+$('#print').onclick=()=>{const area=$('#printArea');area.innerHTML='';for(let i=0;i<items.length;i+=12){const p=document.createElement('div');p.className='print-page';items.slice(i,i+12).forEach(r=>{const d=document.createElement('div');d.className='print-label';d.innerHTML=label(r);p.append(d)});area.append(p)}window.print()};
+window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferredInstall=e;$('#install').hidden=false});
+$('#install').onclick=async()=>{if(!deferredInstall)return;deferredInstall.prompt();await deferredInstall.userChoice;deferredInstall=null;$('#install').hidden=true};
+if('serviceWorker'in navigator)window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js').catch(()=>{}));
+items=[newItem()];render();
+</script>
+</body></html>
